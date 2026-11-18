@@ -367,6 +367,13 @@ async fn run_remote_compaction_request_v2(
         match result {
             Ok(compaction_output) => return Ok(compaction_output),
             Err(err) => {
+                // Let the caller try the thread model when the configured compaction model is full.
+                if matches!(err.details(), CodexErrorDetails::ServerOverloaded)
+                    && turn_context.config.compact_model.as_deref().map(str::trim)
+                        == Some(settings.model_info.slug.as_str())
+                {
+                    return Err(err);
+                }
                 handle_response_stream_error(
                     &mut retry_state,
                     max_retries,

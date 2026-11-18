@@ -52,34 +52,50 @@ async fn submit(harness: &TestCodexHarness, text: &str) -> Result<()> {
 
 #[test_case("manual"; "manual")]
 #[test_case("auto"; "auto")]
+#[test_case("overload"; "fallback_when_compact_model_is_at_capacity")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn compact_model_is_request_scoped(trigger: &str) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let automatic = trigger == "auto";
     let harness = harness(ReasoningEffort::Low).await?;
-    let requests = responses::mount_sse_sequence(
-        harness.server(),
-        vec![
-            responses::sse(vec![
-                responses::ev_assistant_message("m1", "BEFORE_COMPACT"),
-                responses::ev_completed_with_tokens("r1", if automatic { 300_000 } else { 50 }),
-            ]),
-            responses::sse(vec![
-                json!({"type": "response.output_item.done", "item": {"type": "compaction", "encrypted_content": SUMMARY}}),
-                responses::ev_completed("rc"),
-            ]),
-            responses::sse(vec![
-                responses::ev_assistant_message("m2", "AFTER_COMPACT"),
-                responses::ev_completed("r2"),
-            ]),
-        ],
-    )
-    .await;
+    let overloaded = trigger == "overload";
+    let mut sequence = vec![
+        responses::sse(vec![
+            responses::ev_assistant_message("m1", "BEFORE_COMPACT"),
+            responses::ev_completed_with_tokens("r1", if automatic { 300_000 } else { 50 }),
+        ]),
+        responses::sse(vec![
+            json!({"type": "response.output_item.done", "item": {"type": "compaction", "encrypted_content": SUMMARY}}),
+            responses::ev_completed("rc"),
+        ]),
+        responses::sse(vec![
+            responses::ev_assistant_message("m2", "AFTER_COMPACT"),
+            responses::ev_completed("r2"),
+        ]),
+    ];
+    if overloaded {
+        sequence.insert(
+            1,
+            responses::sse(vec![json!({
+                "type": "response.failed",
+                "response": {"error": {
+                    "code": "server_is_overloaded",
+                    "message": "Selected model is at capacity",
+                    "headers": {"Retry-After": "240"}
+                }}
+            })]),
+        );
+    }
+    let requests = responses::mount_sse_sequence(harness.server(), sequence).await;
     submit(&harness, "Remember the task and reply briefly").await?;
     if !automatic {
         let codex = &harness.test().codex;
         codex.submit(Op::Compact).await?;
-        wait_for_event(codex, |e| matches!(e, EventMsg::TurnComplete(_))).await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            wait_for_event(codex, |e| matches!(e, EventMsg::TurnComplete(_))),
+        )
+        .await?;
     }
     submit(&harness, "Continue after the compact").await?;
 
@@ -88,15 +104,19 @@ async fn compact_model_is_request_scoped(trigger: &str) -> Result<()> {
         .iter()
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
-    assert_eq!(bodies.len(), 3);
+    assert_eq!(bodies.len(), if overloaded { 4 } else { 3 });
+    if overloaded {
+        assert_eq!(model_and_effort(&bodies[2]), json!(["gpt-6-astra", "high"]));
+    }
     assert_eq!(
         model_and_effort(&bodies[1]),
         json!(["gpt-6.1-terra", "low"])
     );
-    for body in [&bodies[0], &bodies[2]] {
+    let after = &bodies[bodies.len() - 1];
+    for body in [&bodies[0], after] {
         assert_eq!(model_and_effort(body), json!(["gpt-6-astra", "high"]));
     }
-    assert!(bodies[2].to_string().contains(SUMMARY));
+    assert!(after.to_string().contains(SUMMARY));
     Ok(())
 }
 
