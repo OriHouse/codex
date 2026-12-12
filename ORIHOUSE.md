@@ -21,13 +21,20 @@ upstream(`openai/codex`) 태그 위에 작은 커밋 묶음을 rebase 로 쌓아
    칸이 끄는 목록 = orihouse_ws `exit_gate_v2/codex_host_data.py` `CODEX_FEATURES_OFF`.
 3. 커밋 하나 = 기능 하나. 커밋 메시지 머리에 `orihouse:` 를 붙인다.
 
-## 커밋 묶음 (v0.166.0)
+## 커밋 묶음 (v0.166.0 → v0.177.3)
 
 | # | 커밋 | 거는 자리 |
 |---|---|---|
 | 0 | 이 문서 | `ORIHOUSE.md` |
 | 1 | compact 전용 모델 `compact_model` · `compact_reasoning_effort` | `config/src/config_toml.rs` · `core/config.schema.json` · `core/src/config/mod.rs`(필드 2 · 대입 2) · `core/src/session/mod.rs`(mod 1줄) · `core/src/compact_remote_v2.rs`(수동·자동 진입점 2곳) · 새 파일 `core/src/session/orihouse_compact.rs` · 시험 `core/tests/suite/orihouse_compact_model.rs` |
-| 2 | musl 릴리스 workflow | `.github/workflows/orihouse-release.yml` (GitHub API 로 올림 — 아래 함정) |
+| 2 | musl 릴리스 workflow + 시험 job | `.github/workflows/orihouse-release.yml` (GitHub API 로 올림 — 아래 함정) |
+
+### 올린 기록
+
+| upstream | 날짜 | 무엇이 걸렸나 |
+|---|---|---|
+| 0.166.0 | 2026-11-04 | 처음 |
+| 0.177.3 | 2026-12-12 | GPT 6.3(gpt-6.3-astra) 번들 카탈로그. cherry-pick 충돌은 `core/config.schema.json` 한 곳(upstream `code_mode` 와 같은 자리 — 둘 다 둠). 나머지 API(`TurnContext::with_model` · `ResolvedStepSettings::new` · `capture_speculative_step_context`)는 같은 꼴. workflow 툴체인 1.95 → 1.99.1(upstream `rust-toolchain.toml`) · musl 링크 `CODEX_MUSL_RELEASE_LINK_FLAGS=1`(upstream release 와 같게) · 같은 태그로 `test` job(fmt + `orihouse_compact` 시험)이 따로 돈다 |
 
 커밋 #1 의 동작: 압축 요청 한 번만 압축 모델·effort 로 만든 step 으로 보낸다. 교체 창과 다음 턴은 스레드 모델이고,
 압축 모델 요청이 실패하면 upstream fallback 이 스레드 모델로 다시 압축한다. upstream 의 이전 모델 압축(모델을 바꾼 턴)과
@@ -37,7 +44,7 @@ upstream(`openai/codex`) 태그 위에 작은 커밋 묶음을 rebase 로 쌓아
 
 ```
 docker run --rm -v <이 저장소>:/src:ro -v codex-fork-work:/work -v codex-fork-cargo:/usr/local/cargo/registry \
-  -v codex-fork-git:/usr/local/cargo/git rust:1.95-bookworm sh -c '
+  -v codex-fork-git:/usr/local/cargo/git rust:1.99-bookworm sh -c '
   apt-get update -qq && apt-get install -y -qq libcap-dev pkg-config clang git
   git -c safe.directory="*" clone -q /src /work/codex && cd /work/codex/codex-rs
   cargo fmt --check -p codex-core -p codex-config
